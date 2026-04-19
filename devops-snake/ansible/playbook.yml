@@ -1,0 +1,133 @@
+---
+# Ansible Playbook: Configure DevOps Snake EKS Worker Nodes
+# Run with: ansible-playbook -i inventory.ini playbook.yml
+#
+# This playbook demonstrates configuration management skills for the portfolio.
+# In EKS, nodes are managed by AWS — this targets any bastion/jump host
+# or self-managed nodes you may use for the project.
+
+- name: Configure DevOps Snake infrastructure
+  hosts: all
+  become: yes
+  vars:
+    app_name: devops-snake
+    log_dir: /var/log/devops-snake
+    tools:
+      - curl
+      - jq
+      - unzip
+      - awscli
+
+  tasks:
+    # ── System hardening ─────────────────────────────────────────────────────
+    - name: Update all packages
+      apt:
+        upgrade: dist
+        update_cache: yes
+        cache_valid_time: 3600
+      when: ansible_os_family == "Debian"
+
+    - name: Install required tools
+      package:
+        name: "{{ tools }}"
+        state: present
+
+    - name: Disable root SSH login
+      lineinfile:
+        path: /etc/ssh/sshd_config
+        regexp: "^PermitRootLogin"
+        line: "PermitRootLogin no"
+        state: present
+      notify: Restart SSH
+
+    - name: Set SSH idle timeout
+      lineinfile:
+        path: /etc/ssh/sshd_config
+        regexp: "^ClientAliveInterval"
+        line: "ClientAliveInterval 300"
+        state: present
+      notify: Restart SSH
+
+    - name: Disable password authentication (key-only)
+      lineinfile:
+        path: /etc/ssh/sshd_config
+        regexp: "^PasswordAuthentication"
+        line: "PasswordAuthentication no"
+        state: present
+      notify: Restart SSH
+
+    # ── Logging setup ─────────────────────────────────────────────────────────
+    - name: Create application log directory
+      file:
+        path: "{{ log_dir }}"
+        state: directory
+        mode: "0755"
+        owner: root
+        group: root
+
+    - name: Configure logrotate for app logs
+      copy:
+        dest: /etc/logrotate.d/devops-snake
+        content: |
+          {{ log_dir }}/*.log {
+            daily
+            rotate 7
+            compress
+            missingok
+            notifempty
+            sharedscripts
+          }
+
+    # ── kubectl install ──────────────────────────────────────────────────────
+    - name: Install kubectl
+      get_url:
+        url: "https://dl.k8s.io/release/v1.29.0/bin/linux/amd64/kubectl"
+        dest: /usr/local/bin/kubectl
+        mode: "0755"
+      when: "'bastion' in group_names"
+
+    # ── System limits for containers ─────────────────────────────────────────
+    - name: Set kernel parameters for container workloads
+      sysctl:
+        name: "{{ item.key }}"
+        value: "{{ item.value }}"
+        state: present
+        sysctl_set: yes
+      loop:
+        - { key: "net.ipv4.ip_forward", value: "1" }
+        - { key: "net.bridge.bridge-nf-call-iptables", value: "1" }
+        - { key: "fs.inotify.max_user_watches", value: "524288" }
+
+    # ── Validation ───────────────────────────────────────────────────────────
+    - name: Verify AWS CLI is accessible
+      command: aws --version
+      register: aws_version
+      changed_when: false
+
+    - name: Print AWS CLI version
+      debug:
+        msg: "AWS CLI: {{ aws_version.stdout }}"
+
+  handlers:
+    - name: Restart SSH
+      service:
+        name: sshd
+        state: restarted
+
+# ── Bastion host specific tasks ───────────────────────────────────────────────
+- name: Configure bastion host
+  hosts: bastion
+  become: yes
+  tasks:
+    - name: Install Helm
+      shell: |
+        curl https://raw.githubusercontent.com/helm/helm/main/scripts/get-helm-3 | bash
+      args:
+        creates: /usr/local/bin/helm
+
+    - name: Add EKS kubeconfig
+      shell: |
+        aws eks update-kubeconfig --region us-east-1 --name devops-snake-cluster
+      become: no
+      environment:
+        HOME: "{{ ansible_env.HOME }}"

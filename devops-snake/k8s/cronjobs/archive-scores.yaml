@@ -1,0 +1,49 @@
+apiVersion: batch/v1
+kind: CronJob
+metadata:
+  name: score-archiver
+  namespace: devops-snake
+spec:
+  schedule: "0 2 * * *"    # 2 AM UTC nightly
+  concurrencyPolicy: Forbid
+  successfulJobsHistoryLimit: 3
+  failedJobsHistoryLimit: 2
+  jobTemplate:
+    spec:
+      template:
+        spec:
+          restartPolicy: OnFailure
+          serviceAccountName: devops-snake-sa
+          securityContext:
+            runAsNonRoot: true
+            runAsUser: 1000
+          containers:
+            - name: score-archiver
+              image: amazon/aws-cli:latest
+              command: ["/bin/sh", "/scripts/archive-scores.sh"]
+              env:
+                - name: S3_BUCKET
+                  value: "devops-snake-archives"
+                - name: DB_PATH
+                  value: "/data/leaderboard.db"
+              volumeMounts:
+                - name: data-volume
+                  mountPath: /data
+                  readOnly: true
+                - name: scripts
+                  mountPath: /scripts
+              resources:
+                requests:
+                  memory: "64Mi"
+                  cpu: "50m"
+                limits:
+                  memory: "128Mi"
+                  cpu: "100m"
+          volumes:
+            - name: data-volume
+              persistentVolumeClaim:
+                claimName: devops-snake-pvc
+            - name: scripts
+              configMap:
+                name: cron-scripts
+                defaultMode: 0755

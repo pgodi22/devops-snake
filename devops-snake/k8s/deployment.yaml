@@ -1,0 +1,138 @@
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: devops-snake
+  namespace: devops-snake
+  labels:
+    app: devops-snake
+    version: "1.0"
+spec:
+  replicas: 2
+  selector:
+    matchLabels:
+      app: devops-snake
+  strategy:
+    type: RollingUpdate
+    rollingUpdate:
+      maxSurge: 1
+      maxUnavailable: 0
+  template:
+    metadata:
+      labels:
+        app: devops-snake
+      annotations:
+        prometheus.io/scrape: "true"
+        prometheus.io/path: "/metrics"
+        prometheus.io/port: "5000"
+    spec:
+      serviceAccountName: devops-snake-sa
+
+      # Security: don't run as root
+      securityContext:
+        runAsNonRoot: true
+        runAsUser: 1000
+        fsGroup: 1000
+
+      containers:
+        - name: devops-snake
+          image: IMAGE_PLACEHOLDER   # replaced by CI/CD pipeline
+          imagePullPolicy: Always
+          ports:
+            - containerPort: 5000
+              name: http
+
+          envFrom:
+            - configMapRef:
+                name: devops-snake-config
+            - secretRef:
+                name: devops-snake-secret
+
+          # Security: read-only root filesystem
+          securityContext:
+            allowPrivilegeEscalation: false
+            readOnlyRootFilesystem: true
+            capabilities:
+              drop: ["ALL"]
+
+          volumeMounts:
+            - name: data-volume
+              mountPath: /data
+            - name: tmp-volume
+              mountPath: /tmp
+
+          resources:
+            requests:
+              memory: "128Mi"
+              cpu: "100m"
+            limits:
+              memory: "256Mi"
+              cpu: "200m"
+
+          livenessProbe:
+            httpGet:
+              path: /health
+              port: 5000
+            initialDelaySeconds: 15
+            periodSeconds: 20
+            failureThreshold: 3
+
+          readinessProbe:
+            httpGet:
+              path: /health
+              port: 5000
+            initialDelaySeconds: 5
+            periodSeconds: 10
+
+      volumes:
+        - name: data-volume
+          persistentVolumeClaim:
+            claimName: devops-snake-pvc
+        - name: tmp-volume
+          emptyDir: {}
+
+---
+apiVersion: v1
+kind: ServiceAccount
+metadata:
+  name: devops-snake-sa
+  namespace: devops-snake
+
+---
+# RBAC — minimal permissions
+apiVersion: rbac.authorization.k8s.io/v1
+kind: Role
+metadata:
+  name: devops-snake-role
+  namespace: devops-snake
+rules:
+  - apiGroups: [""]
+    resources: ["configmaps"]
+    verbs: ["get", "list"]
+
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: RoleBinding
+metadata:
+  name: devops-snake-rolebinding
+  namespace: devops-snake
+subjects:
+  - kind: ServiceAccount
+    name: devops-snake-sa
+    namespace: devops-snake
+roleRef:
+  kind: Role
+  apiRef: devops-snake-role
+  apiGroup: rbac.authorization.k8s.io
+
+---
+apiVersion: v1
+kind: PersistentVolumeClaim
+metadata:
+  name: devops-snake-pvc
+  namespace: devops-snake
+spec:
+  accessModes: [ReadWriteOnce]
+  storageClassName: gp2
+  resources:
+    requests:
+      storage: 1Gi

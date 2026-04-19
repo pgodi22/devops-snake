@@ -1,0 +1,300 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0"/>
+  <title>DevOps Snake 🐍</title>
+  <style>
+    * { box-sizing: border-box; margin: 0; padding: 0; }
+    body {
+      background: #0d1117;
+      color: #c9d1d9;
+      font-family: 'Courier New', monospace;
+      display: flex;
+      flex-direction: column;
+      align-items: center;
+      min-height: 100vh;
+      padding: 20px;
+    }
+    h1 { color: #58a6ff; font-size: 2rem; margin-bottom: 4px; }
+    .subtitle { color: #8b949e; font-size: 0.85rem; margin-bottom: 20px; }
+    .game-area {
+      display: flex;
+      gap: 24px;
+      align-items: flex-start;
+      flex-wrap: wrap;
+      justify-content: center;
+    }
+    canvas {
+      border: 2px solid #30363d;
+      background: #161b22;
+      display: block;
+      border-radius: 6px;
+    }
+    .sidebar { width: 200px; }
+    .panel {
+      background: #161b22;
+      border: 1px solid #30363d;
+      border-radius: 6px;
+      padding: 16px;
+      margin-bottom: 16px;
+    }
+    .panel h3 { color: #58a6ff; font-size: 0.85rem; margin-bottom: 12px; text-transform: uppercase; letter-spacing: 1px; }
+    .score-val { font-size: 2rem; color: #3fb950; font-weight: bold; }
+    .high-val { font-size: 1.2rem; color: #d29922; }
+    .status { font-size: 0.75rem; color: #8b949e; margin-top: 6px; }
+    .leaderboard-entry {
+      display: flex;
+      justify-content: space-between;
+      font-size: 0.78rem;
+      padding: 4px 0;
+      border-bottom: 1px solid #21262d;
+    }
+    .leaderboard-entry:last-child { border-bottom: none; }
+    .rank { color: #8b949e; width: 24px; }
+    .name { color: #c9d1d9; flex: 1; }
+    .pts { color: #3fb950; }
+    .btn {
+      width: 100%;
+      padding: 10px;
+      background: #238636;
+      color: #fff;
+      border: none;
+      border-radius: 6px;
+      font-family: inherit;
+      font-size: 0.9rem;
+      cursor: pointer;
+      margin-top: 8px;
+    }
+    .btn:hover { background: #2ea043; }
+    .btn.danger { background: #da3633; }
+    .btn.danger:hover { background: #f85149; }
+    #overlay {
+      position: absolute;
+      top: 0; left: 0; right: 0; bottom: 0;
+      display: flex;
+      flex-direction: column;
+      align-items: center;
+      justify-content: center;
+      background: rgba(13,17,23,0.85);
+      border-radius: 6px;
+      z-index: 10;
+    }
+    #overlay h2 { color: #58a6ff; margin-bottom: 8px; }
+    #overlay p { color: #8b949e; font-size: 0.85rem; margin-bottom: 16px; }
+    .canvas-wrap { position: relative; }
+    input[type=text] {
+      width: 100%;
+      padding: 8px;
+      background: #0d1117;
+      border: 1px solid #30363d;
+      border-radius: 6px;
+      color: #c9d1d9;
+      font-family: inherit;
+      font-size: 0.9rem;
+      margin-bottom: 8px;
+    }
+    .tag {
+      display: inline-block;
+      background: #1f6feb22;
+      color: #58a6ff;
+      border: 1px solid #1f6feb55;
+      border-radius: 4px;
+      padding: 2px 6px;
+      font-size: 0.7rem;
+      margin: 2px;
+    }
+    .tags { margin-top: 8px; }
+  </style>
+</head>
+<body>
+  <h1>🐍 DevOps Snake</h1>
+  <p class="subtitle">A containerized Snake game — deployed on Kubernetes with CI/CD</p>
+
+  <div class="game-area">
+    <div>
+      <div class="canvas-wrap">
+        <canvas id="gameCanvas" width="400" height="400"></canvas>
+        <div id="overlay">
+          <h2>DevOps Snake</h2>
+          <p>Use arrow keys or WASD to move</p>
+          <input type="text" id="playerName" placeholder="Enter your name" maxlength="20"/>
+          <button class="btn" onclick="startGame()">▶ Start Game</button>
+        </div>
+      </div>
+      <div class="tags">
+        <span class="tag">Kubernetes</span>
+        <span class="tag">Docker</span>
+        <span class="tag">GitHub Actions</span>
+        <span class="tag">Terraform</span>
+        <span class="tag">Prometheus</span>
+        <span class="tag">Grafana</span>
+      </div>
+    </div>
+
+    <div class="sidebar">
+      <div class="panel">
+        <h3>Score</h3>
+        <div class="score-val" id="score">0</div>
+        <div class="high-val" id="highScore">Best: 0</div>
+        <div class="status" id="statusMsg">Ready</div>
+      </div>
+
+      <div class="panel">
+        <h3>Leaderboard</h3>
+        <div id="leaderboard"><div style="color:#8b949e;font-size:0.8rem">Loading...</div></div>
+        <button class="btn" onclick="fetchLeaderboard()" style="margin-top:8px">↻ Refresh</button>
+      </div>
+    </div>
+  </div>
+
+<script>
+const COLS = 20, ROWS = 20;
+const CELL = 20;
+const canvas = document.getElementById("gameCanvas");
+const ctx = canvas.getContext("2d");
+
+let snake, dir, nextDir, food, score, highScore = 0, gameLoop, running = false;
+let playerName = "Player";
+
+const COLORS = {
+  head: "#58a6ff",
+  body: "#1f6feb",
+  food: "#3fb950",
+  foodGlow: "#2ea04322",
+  grid: "#161b22",
+  gridLine: "#21262d"
+};
+
+function startGame() {
+  playerName = document.getElementById("playerName").value.trim() || "Player";
+  document.getElementById("overlay").style.display = "none";
+  snake = [{x:10,y:10},{x:9,y:10},{x:8,y:10}];
+  dir = {x:1,y:0};
+  nextDir = {x:1,y:0};
+  score = 0;
+  running = true;
+  spawnFood();
+  updateScore();
+  clearInterval(gameLoop);
+  gameLoop = setInterval(tick, 130);
+  document.getElementById("statusMsg").textContent = "Playing...";
+}
+
+function spawnFood() {
+  let pos;
+  do {
+    pos = {x: Math.floor(Math.random()*COLS), y: Math.floor(Math.random()*ROWS)};
+  } while (snake.some(s => s.x===pos.x && s.y===pos.y));
+  food = pos;
+}
+
+function tick() {
+  dir = nextDir;
+  const head = {x: snake[0].x+dir.x, y: snake[0].y+dir.y};
+  if (head.x<0||head.x>=COLS||head.y<0||head.y>=ROWS||snake.some(s=>s.x===head.x&&s.y===head.y)) {
+    endGame(); return;
+  }
+  snake.unshift(head);
+  if (head.x===food.x && head.y===food.y) {
+    score += 10;
+    if (score > highScore) highScore = score;
+    updateScore();
+    spawnFood();
+  } else {
+    snake.pop();
+  }
+  draw();
+}
+
+function draw() {
+  ctx.fillStyle = COLORS.grid;
+  ctx.fillRect(0,0,canvas.width,canvas.height);
+  ctx.strokeStyle = COLORS.gridLine;
+  ctx.lineWidth = 0.5;
+  for(let i=0;i<=COLS;i++){ctx.beginPath();ctx.moveTo(i*CELL,0);ctx.lineTo(i*CELL,canvas.height);ctx.stroke();}
+  for(let j=0;j<=ROWS;j++){ctx.beginPath();ctx.moveTo(0,j*CELL);ctx.lineTo(canvas.width,j*CELL);ctx.stroke();}
+
+  // Food
+  ctx.fillStyle = COLORS.foodGlow;
+  ctx.fillRect(food.x*CELL-4, food.y*CELL-4, CELL+8, CELL+8);
+  ctx.fillStyle = COLORS.food;
+  ctx.beginPath();
+  ctx.arc(food.x*CELL+CELL/2, food.y*CELL+CELL/2, CELL/2-2, 0, Math.PI*2);
+  ctx.fill();
+
+  // Snake
+  snake.forEach((seg, i) => {
+    ctx.fillStyle = i===0 ? COLORS.head : COLORS.body;
+    ctx.fillRect(seg.x*CELL+1, seg.y*CELL+1, CELL-2, CELL-2);
+    if (i===0) {
+      ctx.fillStyle = "#0d1117";
+      ctx.fillRect(seg.x*CELL+4, seg.y*CELL+4, 3, 3);
+      ctx.fillRect(seg.x*CELL+CELL-7, seg.y*CELL+4, 3, 3);
+    }
+  });
+}
+
+async function endGame() {
+  clearInterval(gameLoop);
+  running = false;
+  document.getElementById("statusMsg").textContent = `Game over — ${score} pts`;
+
+  if (score > 0) {
+    try {
+      await fetch("/api/scores", {
+        method: "POST",
+        headers: {"Content-Type":"application/json"},
+        body: JSON.stringify({player_name: playerName, score})
+      });
+      fetchLeaderboard();
+    } catch(e) { console.error("Score submit failed:", e); }
+  }
+
+  const ov = document.getElementById("overlay");
+  ov.innerHTML = `
+    <h2>Game Over!</h2>
+    <p>${playerName} scored <strong style="color:#3fb950">${score}</strong> points</p>
+    <input type="text" id="playerName" value="${playerName}" maxlength="20"/>
+    <button class="btn" onclick="startGame()">▶ Play Again</button>
+  `;
+  ov.style.display = "flex";
+}
+
+function updateScore() {
+  document.getElementById("score").textContent = score;
+  document.getElementById("highScore").textContent = `Best: ${highScore}`;
+}
+
+async function fetchLeaderboard() {
+  try {
+    const res = await fetch("/api/scores");
+    const data = await res.json();
+    const el = document.getElementById("leaderboard");
+    if (!data.length) { el.innerHTML = '<div style="color:#8b949e;font-size:0.8rem">No scores yet</div>'; return; }
+    el.innerHTML = data.map((e,i) => `
+      <div class="leaderboard-entry">
+        <span class="rank">#${i+1}</span>
+        <span class="name">${e.player_name}</span>
+        <span class="pts">${e.score}</span>
+      </div>`).join("");
+  } catch(e) {
+    document.getElementById("leaderboard").innerHTML = '<div style="color:#da3633;font-size:0.8rem">Error loading</div>';
+  }
+}
+
+document.addEventListener("keydown", e => {
+  if (!running) return;
+  const map = {
+    ArrowUp:{x:0,y:-1}, ArrowDown:{x:0,y:1}, ArrowLeft:{x:-1,y:0}, ArrowRight:{x:1,y:0},
+    w:{x:0,y:-1}, s:{x:0,y:1}, a:{x:-1,y:0}, d:{x:1,y:0}
+  };
+  const d = map[e.key];
+  if (d && !(d.x===-dir.x && d.y===-dir.y)) { nextDir=d; e.preventDefault(); }
+});
+
+fetchLeaderboard();
+setInterval(fetchLeaderboard, 30000);
+</script>
+</body>
+</html>

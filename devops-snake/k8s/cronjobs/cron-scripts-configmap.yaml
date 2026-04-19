@@ -1,0 +1,84 @@
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: cron-scripts
+  namespace: devops-snake
+data:
+  archive-scores.sh: |
+    #!/bin/sh
+    set -e
+
+    TIMESTAMP=$(date +"%Y-%m-%d_%H-%M-%S")
+    ARCHIVE_FILE="/tmp/scores_${TIMESTAMP}.json"
+
+    echo "[$(date)] Starting nightly score archive job"
+
+    # Check if DB exists
+    if [ ! -f "$DB_PATH" ]; then
+      echo "[$(date)] ERROR: Database not found at $DB_PATH"
+      exit 1
+    fi
+
+    # Export scores to JSON using sqlite3
+    sqlite3 "$DB_PATH" \
+      "SELECT json_group_array(json_object('id',id,'player_name',player_name,'score',score,'created_at',created_at)) FROM scores;" \
+      > "$ARCHIVE_FILE"
+
+    RECORD_COUNT=$(sqlite3 "$DB_PATH" "SELECT COUNT(*) FROM scores;")
+    echo "[$(date)] Exported $RECORD_COUNT records to $ARCHIVE_FILE"
+
+    # Upload to S3
+    aws s3 cp "$ARCHIVE_FILE" "s3://${S3_BUCKET}/archives/${TIMESTAMP}.json"
+    echo "[$(date)] Successfully uploaded to s3://${S3_BUCKET}/archives/${TIMESTAMP}.json"
+
+    # Clean up scores older than 30 days
+    sqlite3 "$DB_PATH" \
+      "DELETE FROM scores WHERE created_at < datetime('now', '-30 days');"
+    DELETED=$(sqlite3 "$DB_PATH" "SELECT changes();")
+    echo "[$(date)] Cleaned up $DELETED old records"
+
+    echo "[$(date)] Archive job completed successfully"
+
+  healthcheck.sh: |
+    #!/bin/sh
+    set -e
+
+    echo "[$(date)] Running synthetic health check against $APP_URL"
+
+    # Check /health endpoint
+    HTTP_STATUS=$(curl -s -o /tmp/health_response.json -w "%{http_code}" \
+      --max-time 10 \
+      "${APP_URL}/health")
+
+    if [ "$HTTP_STATUS" = "200" ]; then
+      echo "[$(date)] PASS: /health returned 200"
+    else
+      echo "[$(date)] FAIL: /health returned $HTTP_STATUS"
+      cat /tmp/health_response.json
+      exit 1
+    fi
+
+    # Check /api/scores endpoint
+    HTTP_STATUS=$(curl -s -o /dev/null -w "%{http_code}" \
+      --max-time 10 \
+      "${APP_URL}/api/scores")
+
+    if [ "$HTTP_STATUS" = "200" ]; then
+      echo "[$(date)] PASS: /api/scores returned 200"
+    else
+      echo "[$(date)] FAIL: /api/scores returned $HTTP_STATUS"
+      exit 1
+    fi
+
+    # Check /metrics endpoint
+    HTTP_STATUS=$(curl -s -o /dev/null -w "%{http_code}" \
+      --max-time 10 \
+      "${APP_URL}/metrics")
+
+    if [ "$HTTP_STATUS" = "200" ]; then
+      echo "[$(date)] PASS: /metrics returned 200"
+    else
+      echo "[$(date)] WARN: /metrics returned $HTTP_STATUS"
+    fi
+
+    echo "[$(date)] All health checks passed"

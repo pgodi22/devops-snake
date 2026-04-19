@@ -1,0 +1,40 @@
+apiVersion: batch/v1
+kind: CronJob
+metadata:
+  name: health-monitor
+  namespace: devops-snake
+spec:
+  schedule: "0 * * * *"    # Every hour
+  concurrencyPolicy: Forbid
+  successfulJobsHistoryLimit: 3
+  failedJobsHistoryLimit: 3
+  jobTemplate:
+    spec:
+      template:
+        spec:
+          restartPolicy: OnFailure
+          securityContext:
+            runAsNonRoot: true
+            runAsUser: 1000
+          containers:
+            - name: health-monitor
+              image: curlimages/curl:latest
+              command: ["/bin/sh", "/scripts/healthcheck.sh"]
+              env:
+                - name: APP_URL
+                  value: "http://devops-snake-svc.devops-snake.svc.cluster.local"
+              volumeMounts:
+                - name: scripts
+                  mountPath: /scripts
+              resources:
+                requests:
+                  memory: "32Mi"
+                  cpu: "25m"
+                limits:
+                  memory: "64Mi"
+                  cpu: "50m"
+          volumes:
+            - name: scripts
+              configMap:
+                name: cron-scripts
+                defaultMode: 0755

@@ -1,0 +1,23 @@
+# This file is supplemental — kube-prometheus-stack auto-discovers pods
+# with prometheus.io/scrape: "true" annotations.
+# Apply this only if you want a standalone Prometheus scrape job outside Helm.
+
+apiVersion: monitoring.coreos.com/v1
+kind: ServiceMonitor
+metadata:
+  name: devops-snake-monitor
+  namespace: monitoring
+  labels:
+    release: prometheus   # must match your kube-prometheus-stack release name
+spec:
+  namespaceSelector:
+    matchNames:
+      - devops-snake
+  selector:
+    matchLabels:
+      app: devops-snake
+  endpoints:
+    - port: http
+      path: /metrics
+      interval: 30s
+      scrapeTimeout: 10s

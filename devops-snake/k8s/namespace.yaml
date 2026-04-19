@@ -1,0 +1,7 @@
+apiVersion: v1
+kind: Namespace
+metadata:
+  name: devops-snake
+  labels:
+    app: devops-snake
+    environment: portfolio

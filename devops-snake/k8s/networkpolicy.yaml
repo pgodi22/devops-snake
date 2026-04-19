@@ -1,0 +1,40 @@
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: devops-snake-netpol
+  namespace: devops-snake
+spec:
+  podSelector:
+    matchLabels:
+      app: devops-snake
+  policyTypes:
+    - Ingress
+    - Egress
+  ingress:
+    # Allow traffic only from the ALB (ingress controller namespace)
+    - from:
+        - namespaceSelector:
+            matchLabels:
+              kubernetes.io/metadata.name: kube-system
+      ports:
+        - protocol: TCP
+          port: 5000
+    # Allow Prometheus scraping from monitoring namespace
+    - from:
+        - namespaceSelector:
+            matchLabels:
+              kubernetes.io/metadata.name: monitoring
+      ports:
+        - protocol: TCP
+          port: 5000
+  egress:
+    # Allow DNS
+    - ports:
+        - protocol: UDP
+          port: 53
+        - protocol: TCP
+          port: 53
+    # Allow outbound HTTPS (for any external calls)
+    - ports:
+        - protocol: TCP
+          port: 443
